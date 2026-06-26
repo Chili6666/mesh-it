@@ -12,7 +12,7 @@ const TWO_PI = Math.PI * 2;
 const HALF_PI = Math.PI / 2;
 
 /** Number of vertices around each capsule ring. Higher is smoother but heavier. */
-const RADIAL_SEGMENTS = 8;
+const RADIAL_SEGMENTS = 12;
 
 /** Number of latitude bands per hemisphere end cap. */
 const CAP_BANDS = 2;
@@ -20,11 +20,20 @@ const CAP_BANDS = 2;
 /** Maximum number of bones that may influence a single vertex. */
 const MAX_INFLUENCES = 4;
 
-/** Added to squared distance when computing inverse-distance weights, to avoid division by zero. */
-const WEIGHT_EPSILON = 1e-5;
-
 /** Axis-component magnitude above which a different reference axis is chosen for the basis. */
 const AXIS_PARALLEL_LIMIT = 0.9;
+
+/**
+ * Fraction of a bone's length, measured from each joint, over which skinning blends toward the
+ * adjacent bone. Vertices outside both blend zones are bound rigidly to their own bone.
+ */
+const JOINT_BLEND_ZONE = 0.35;
+
+/** Peak influence the neighbouring bone reaches exactly at a shared joint (a smooth 50/50 bend). */
+const JOINT_BLEND_MAX = 0.5;
+
+/** No bone exists at this slot (no parent/child in the finger chain — e.g. wrist root, fingertip). */
+const NO_BONE = -1;
 
 /**
  * Procedurally generates a hand-shaped, GPU-skinnable mesh from the rest-pose bone graph.
@@ -40,6 +49,10 @@ export class HandMeshGenerator {
   private positions: number[] = [];
   private normals: number[] = [];
   private indices: number[] = [];
+  /** Index of the bone whose capsule each vertex was generated from (parallel to `positions`). */
+  private vertexBones: number[] = [];
+  /** Bone currently being emitted; recorded against every vertex `pushVertex` adds. */
+  private currentBone = 0;
 
   /**
    * Builds the full hand mesh in bind pose.
@@ -49,14 +62,16 @@ export class HandMeshGenerator {
     this.positions = [];
     this.normals = [];
     this.indices = [];
+    this.vertexBones = [];
 
-    for (const bone of HandTopology.bones) {
+    HandTopology.bones.forEach((bone, boneIndex) => {
+      this.currentBone = boneIndex;
       const p0 = RestPose.landmarks[bone.startIndex]!;
       const p1 = RestPose.landmarks[bone.endIndex]!;
       const r0 = RestPose.radii[bone.startIndex]!;
       const r1 = RestPose.radii[bone.endIndex]!;
       this.addCapsule(p0, p1, r0, r1);
-    }
+    });
 
     const positions = new Float32Array(this.positions);
     const normals = new Float32Array(this.normals);
@@ -222,6 +237,7 @@ export class HandMeshGenerator {
     const index = this.positions.length / 3;
     this.positions.push(px, py, pz);
     this.normals.push(nx, ny, nz);
+    this.vertexBones.push(this.currentBone);
     return index;
   };
 
@@ -233,53 +249,46 @@ export class HandMeshGenerator {
     const boneIndices = new Uint8Array(vertexCount * MAX_INFLUENCES);
     const boneWeights = new Float32Array(vertexCount * MAX_INFLUENCES);
 
-    const bestIndex = new Array<number>(MAX_INFLUENCES);
-    const bestWeight = new Array<number>(MAX_INFLUENCES);
+    // Chain neighbours: the bone leading into this bone's start joint (parent) and the one leaving
+    // its end joint (child). Blending is restricted to these so fingers never pull on each other.
+    const parentOf = bones.map((bone) => bones.findIndex((b) => b.endIndex === bone.startIndex));
+    const childOf = bones.map((bone) => bones.findIndex((b) => b.startIndex === bone.endIndex));
 
     for (let v = 0; v < vertexCount; v++) {
-      const px = positions[v * 3]!;
-      const py = positions[v * 3 + 1]!;
-      const pz = positions[v * 3 + 2]!;
+      const ownBone = this.vertexBones[v]!;
+      const bone = bones[ownBone]!;
+      const start = RestPose.landmarks[bone.startIndex]!;
+      const end = RestPose.landmarks[bone.endIndex]!;
+      const t = this.projectOntoSegment(positions[v * 3]!, positions[v * 3 + 1]!, positions[v * 3 + 2]!, start, end);
 
-      bestIndex.fill(0);
-      bestWeight.fill(-1);
-
-      for (let b = 0; b < bones.length; b++) {
-        const bone = bones[b]!;
-        const start = RestPose.landmarks[bone.startIndex]!;
-        const end = RestPose.landmarks[bone.endIndex]!;
-        const dist = this.distanceToSegment(px, py, pz, start, end);
-        const weight = 1 / (dist * dist + WEIGHT_EPSILON);
-
-        // Insert into the top-N influences, replacing the current weakest slot.
-        let minSlot = 0;
-        for (let s = 1; s < MAX_INFLUENCES; s++) {
-          if (bestWeight[s]! < bestWeight[minSlot]!) {
-            minSlot = s;
-          }
-        }
-        if (weight > bestWeight[minSlot]!) {
-          bestWeight[minSlot] = weight;
-          bestIndex[minSlot] = b;
-        }
+      // Bind to the own bone, blending toward one chain neighbour only inside its joint zone.
+      let neighbour = NO_BONE;
+      let neighbourWeight = 0;
+      if (t < JOINT_BLEND_ZONE && parentOf[ownBone]! !== NO_BONE) {
+        neighbour = parentOf[ownBone]!;
+        neighbourWeight = (1 - t / JOINT_BLEND_ZONE) * JOINT_BLEND_MAX;
+      } else if (t > 1 - JOINT_BLEND_ZONE && childOf[ownBone]! !== NO_BONE) {
+        neighbour = childOf[ownBone]!;
+        neighbourWeight = ((t - (1 - JOINT_BLEND_ZONE)) / JOINT_BLEND_ZONE) * JOINT_BLEND_MAX;
       }
 
-      let sum = 0;
-      for (let s = 0; s < MAX_INFLUENCES; s++) {
-        sum += Math.max(0, bestWeight[s]!);
-      }
-      const inv = sum > 0 ? 1 / sum : 0;
-      for (let s = 0; s < MAX_INFLUENCES; s++) {
-        const out = v * MAX_INFLUENCES + s;
-        boneIndices[out] = bestIndex[s]!;
-        boneWeights[out] = Math.max(0, bestWeight[s]!) * inv;
+      const out = v * MAX_INFLUENCES;
+      boneIndices[out] = ownBone;
+      boneWeights[out] = 1 - neighbourWeight;
+      if (neighbour !== NO_BONE) {
+        boneIndices[out + 1] = neighbour;
+        boneWeights[out + 1] = neighbourWeight;
       }
     }
 
     return { boneIndices, boneWeights };
   };
 
-  private distanceToSegment = (
+  /**
+   * Projects a point onto a bone segment and returns the clamped parametric position along it.
+   * @returns 0 at the start landmark, 1 at the end landmark
+   */
+  private projectOntoSegment = (
     px: number,
     py: number,
     pz: number,
@@ -293,11 +302,7 @@ export class HandMeshGenerator {
     const apY = py - a[1]!;
     const apZ = pz - a[2]!;
     const abLenSq = abX * abX + abY * abY + abZ * abZ;
-    let t = abLenSq > 0 ? (apX * abX + apY * abY + apZ * abZ) / abLenSq : 0;
-    t = Math.max(0, Math.min(1, t));
-    const dx = apX - abX * t;
-    const dy = apY - abY * t;
-    const dz = apZ - abZ * t;
-    return Math.hypot(dx, dy, dz);
+    const t = abLenSq > 0 ? (apX * abX + apY * abY + apZ * abZ) / abLenSq : 0;
+    return Math.max(0, Math.min(1, t));
   };
 }
