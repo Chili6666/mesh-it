@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <title>Hand Tracking Mesh Renderer</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%E2%9C%8B%3C/text%3E%3C/svg%3E"
+    />
+    <style>
+      :root {
+        color-scheme: dark;
+      }
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+        background: #0b0d12;
+      }
+      #scene {
+        display: block;
+        width: 100vw;
+        height: 100vh;
+        touch-action: none;
+      }
+      #error-banner {
+        position: fixed;
+        inset: 0 0 auto 0;
+        margin: 0;
+        padding: 12px 16px;
+        font: 14px/1.4 system-ui, sans-serif;
+        color: #fff;
+        background: #b00020;
+        display: none;
+      }
+      #error-banner[data-visible='true'] {
+        display: block;
+      }
+      #fps {
+        position: fixed;
+        top: 8px;
+        right: 10px;
+        font: 12px/1 ui-monospace, 'SF Mono', Menlo, monospace;
+        color: #9aa4b2;
+        pointer-events: none;
+        user-select: none;
+      }
+      #hint {
+        position: fixed;
+        left: 10px;
+        bottom: 8px;
+        font: 12px/1.4 system-ui, sans-serif;
+        color: #6b7280;
+        pointer-events: none;
+        user-select: none;
+      }
+    </style>
+  </head>
+  <body>
+    <p id="error-banner" role="alert"></p>
+    <canvas id="scene"></canvas>
+    <div id="fps"></div>
+    <div id="hint">Drag to orbit · scroll to zoom · right-drag to pan · double-click or R to reset</div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
