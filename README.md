@@ -4,6 +4,8 @@ A fully client-side TypeScript app that tracks one or two hands from your webcam
 procedurally generated, GPU-skinned 3D hand mesh with **raw WebGL2**. Only the generated mesh is
 drawn — the camera image is never displayed or transmitted. Everything runs locally in the browser.
 
+**🔗 Live demo: https://chili6666.github.io/mesh-it/** (allow camera access when prompted)
+
 ## Features
 
 - Real-time webcam hand detection (MediaPipe Tasks Vision `HandLandmarker`), up to two hands.
